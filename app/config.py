@@ -1,7 +1,16 @@
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, Self
 
 from langchain_openai import ChatOpenAI
-from pydantic import HttpUrl, PositiveInt, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    HttpUrl,
+    ModelWrapValidatorHandler,
+    PositiveInt,
+    SecretStr,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +35,21 @@ class Settings(BaseSettings):
         if not value.get_secret_value().strip():
             raise ValueError("API key must not be blank")
         return value
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def redact_validation_inputs(
+        cls, data: Any, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        try:
+            return handler(data)
+        except ValidationError as error:
+            details = error.errors(include_input=False, include_url=False)
+            redacted = ValidationError.from_exception_data(
+                error.title, details, hide_input=True
+            )
+        # Raise outside the handler so the original error is not chained.
+        raise redacted
 
 
 def build_model(settings: Settings) -> ChatOpenAI:

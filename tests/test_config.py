@@ -48,6 +48,24 @@ def test_empty_configuration_reports_required_fields():
     }
 
 
+def test_partial_configuration_redacts_key_from_structured_errors(tmp_path):
+    (tmp_path / ".env").write_text(
+        "OPENAI_BASE_URL=http://127.0.0.1:11434/v1\n"
+        "OPENAI_API_KEY=partial-config-test-secret\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        Settings()
+
+    error = exc_info.value
+    assert {(item["loc"], item["type"]) for item in error.errors()} == {
+        (("openai_model",), "missing"),
+    }
+    assert "partial-config-test-secret" not in repr(error.errors())
+    assert "partial-config-test-secret" not in error.json()
+    assert error.__context__ is None
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [
@@ -80,6 +98,8 @@ def test_invalid_structured_output_method_hides_input(settings, monkeypatch):
     assert "structured_output_method" in message
     assert "unexpected-secret-value" not in message
     assert "test-secret" not in message
+    assert "unexpected-secret-value" not in repr(exc_info.value.errors())
+    assert "unexpected-secret-value" not in exc_info.value.json()
 
 
 @pytest.mark.parametrize("budget", ["0", "-1"])
