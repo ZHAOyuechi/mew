@@ -20,6 +20,17 @@ def decision_budget(repo: Repository, budget: int) -> int:
     return budget - max(overhead, 512)
 
 
+def unique_object(pairs: list[tuple]) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate argument")
+    return obj
+
+
+def reject_constant(value: str):
+    raise ValueError("invalid JSON constant")
+
+
 def parse_call(chunk: dict) -> tuple[dict, dict]:
     name, call_id, raw = chunk["name"], chunk["id"], chunk["args"]
     if (not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name or "")
@@ -27,7 +38,7 @@ def parse_call(chunk: dict) -> tuple[dict, dict]:
         raise ValueError("invalid tool request")
     # LangChain's partial JSON parser can repair an unfinished stream. Never
     # authorize a business action using the repaired value.
-    args = json.loads(raw)
+    args = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
     if not isinstance(args, dict):
         raise ValueError("invalid arguments")
     call = {"id": call_id, "type": "function", "function": {"name": name, "arguments": raw}}
@@ -72,6 +83,7 @@ async def stream_turn(model, repo: Repository, turn: Turn, question: str,
             ]
             followup = prepare(system, user, messages[1:-1], budget - count(pair))
             final_reasons = set()
+            parts.clear()
             async for chunk in model.astream([*followup, *pair]):
                 if chunk.tool_call_chunks:
                     raise ValueError("unexpected second call")

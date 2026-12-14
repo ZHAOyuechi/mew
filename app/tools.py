@@ -112,6 +112,9 @@ class Toolbox:
         if selected:
             for attempt in range(2):
                 try:
+                    # ainvoke can interpret a dict as a ToolCall envelope before
+                    # validating it. Only flat business arguments are allowed.
+                    selected.args_schema.model_validate(args)
                     async with asyncio.timeout(self.timeout):
                         result = await selected.ainvoke(args)
                     break
@@ -124,6 +127,12 @@ class Toolbox:
                     result = failure("tool_unavailable")
                     break
 
-        if name != "create_ticket" or result["status"] != "success":
-            await self.repo.append(self.cid, "tool", encode(result), tool_call_id=call_id)
+        if name == "create_ticket":
+            if result["status"] == "success":
+                return result
+            if result.get("code") == "tool_unavailable":
+                async with asyncio.timeout(self.timeout):
+                    saved = await self.repo.resolve_ticket(self.cid, call_id, self.number, encode(result))
+                return json.loads(saved)
+        await self.repo.append(self.cid, "tool", encode(result), tool_call_id=call_id)
         return result

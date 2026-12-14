@@ -83,3 +83,32 @@ def test_http_restart_with_tool(settings, model):
         frames = events(client.post("/chat/stream", json={**session, "message": "继续"}).text)
         assert frames[-1][0] == "done"
         assert [m.type for m in model.calls[-1]] == ["system", "human", "ai", "tool", "ai", "human"]
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_lost_ticket_ack_and_retry_timeout(committed):
+    import json
+    from app.tools import Toolbox
+
+    async def exercise(repo):
+        cid = await repo.create(uuid4().hex)
+        original = repo.ticket
+        attempts = []
+
+        async def unreliable(*args):
+            attempts.append(args[2])
+            if committed and len(attempts) == 1:
+                await original(*args)
+            raise TimeoutError
+
+        repo.ticket = unreliable
+        result = await Toolbox(repo, cid, "请创建售后工单").execute(
+            "create_ticket", {"description": "杯子破损", "ticket_type": "售后"}, "lost-ack"
+        )
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        rows = await repo.messages(cid)
+        assert len(rows) == 1 and rows[0].tool_call_id == "lost-ack"
+        assert json.loads(rows[0].content) == result
+        assert result["status"] == ("success" if committed else "error")
+
+    asyncio.run(with_repo(exercise))

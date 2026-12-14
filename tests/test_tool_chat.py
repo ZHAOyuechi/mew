@@ -72,6 +72,8 @@ def install_calls(model, calls, again=False):
 
 @pytest.mark.parametrize("raw,multiple", [
     ('{"description":"破损","ticket_type":"售后"', False),
+    ('{"description":"破损","description":"重复","ticket_type":"售后"}', False),
+    ('{"description":NaN,"description":"破损","ticket_type":"售后"}', False),
     ('{"description":"破损","ticket_type":"售后"}', True),
 ])
 def test_multi_and_invalid(client, model, repo, raw, multiple):
@@ -127,3 +129,19 @@ def test_schema_budget_and_missing_secret(settings, model, repo):
     settings.session_secret = None
     with pytest.raises(ValueError, match="SESSION_SECRET"):
         create_app(settings, model, repo)
+
+
+def test_preamble_is_not_a_final_answer(client, model, repo):
+    async def stream(messages):
+        if messages[-1].type == "human":
+            yield AIMessageChunk(content="请稍候")
+            call = request_chunk("query_order", '{"order_id":"1001"}')
+            yield AIMessageChunk(content="", tool_call_chunks=[call],
+                                 response_metadata={"finish_reason": "tool_calls"})
+        else:
+            yield AIMessageChunk(content=" ", response_metadata={"finish_reason": "stop"})
+
+    model.astream = stream
+    r = client.post("/chat/stream", json={"message": "查订单 1001"})
+    assert events(r.text)[-1][0] == "error"
+    assert [row.role for row in repo.logs[1]] == ["user", "assistant", "tool"]

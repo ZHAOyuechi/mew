@@ -15,6 +15,8 @@ from app.tools import Toolbox
     ("query_faq", {}),
     ("create_ticket", {"description": "破损", "ticket_type": "退款"}),
     ("create_ticket", {"description": "破损", "ticket_type": "售后", "ticket_no": "a"}),
+    ("create_ticket", {"type": "tool_call", "id": "nested",
+                       "args": {"description": "破损", "ticket_type": "售后"}}),
 ])
 def test_registry_and_strict_args(name, args):
     repo = AsyncMock()

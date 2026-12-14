@@ -1,3 +1,5 @@
+import json
+
 from sqlalchemy import URL, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -71,3 +73,23 @@ class Repository:
                           ticket_type=ticket_type))
             conversation.status = "已转人工"
             db.add(Message(conversation_id=cid, role="tool", content=result, tool_call_id=call_id))
+
+    async def resolve_ticket(self, cid: int, call_id: str, number: str, failure: str) -> str:
+        """Serialize the final decision with a commit whose acknowledgement was lost."""
+        async with self.sessions.begin() as db:
+            if not await db.get(Conversation, cid, with_for_update=True):
+                raise ConnectionError("missing conversation")
+            ticket = await db.get(Ticket, number)
+            if ticket:
+                results = await db.scalars(select(Message.content).where(
+                    Message.conversation_id == cid, Message.role == "tool",
+                    Message.tool_call_id == call_id,
+                ))
+                for content in results:
+                    result = json.loads(content)
+                    if (ticket.conversation_id == cid and result.get("status") == "success"
+                            and result.get("data", {}).get("ticket_no") == number):
+                        return content
+                raise ConnectionError("ticket result could not be verified")
+            db.add(Message(conversation_id=cid, role="tool", content=failure, tool_call_id=call_id))
+            return failure
