@@ -26,15 +26,18 @@ def count(messages: list[BaseMessage]) -> int:
 
 def _recent_history(history: list[BaseMessage], budget: int) -> list[BaseMessage]:
     start = len(history)
-    earliest = max(0, start - 2 * MAX_TURNS)
-    for turn_start in range(start - 2, earliest - 1, -2):
-        turn = history[turn_start : turn_start + 2]
-        if not isinstance(turn[0], HumanMessage) or not isinstance(turn[1], AIMessage):
+    turns = 0
+    for turn_start in range(start - 1, -1, -1):
+        if not isinstance(history[turn_start], HumanMessage):
+            continue
+        turn = history[turn_start:start]
+        if turns >= MAX_TURNS or not isinstance(turn[-1], AIMessage):
             break
         budget -= count(turn)
         if budget < 0:
             break
         start = turn_start
+        turns += 1
     return history[start:]
 
 

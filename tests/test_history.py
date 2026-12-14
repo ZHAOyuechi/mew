@@ -36,6 +36,11 @@ def test_count_budget_includes_chinese_text_and_message_overhead():
     assert count([HumanMessage(content)]) >= len(content) + 3
 
 
+def test_prepare_limits_turns_independent_of_budget(system, user):
+    history = [m for i in range(12) for m in (HumanMessage(str(i)), AIMessage("好"))]
+    assert prepare(system, user, history, 4096)[1:-1] == history[4:]
+
+
 def test_prepare_keeps_only_contiguous_recent_turns(system, user, pair):
     older = [HumanMessage("你好。"), AIMessage("您好。")]
     budget = count([system, *pair, user])
