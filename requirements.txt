@@ -4,3 +4,6 @@ langchain-core==1.9.4
 langchain-openai==1.8.9
 pydantic==2.14.4
 pydantic-settings==2.16.4
+SQLAlchemy[asyncio]==2.1.10
+aiomysql==0.3.2
+PyMySQL[rsa]==1.2.4

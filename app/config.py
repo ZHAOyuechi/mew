@@ -14,6 +14,22 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+class DatabaseSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+
+    mysql_database: str = "mew"
+    mysql_port: PositiveInt = 13306
+    mysql_user: str = "mew_app"
+    mysql_password: SecretStr
+
+    @field_validator("mysql_password")
+    @classmethod
+    def require_password(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("MYSQL_PASSWORD is required")
+        return value
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
