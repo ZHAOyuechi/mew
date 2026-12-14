@@ -10,13 +10,18 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
 from app.config import Settings, build_model
+from app.extraction import AfterSales, build_extractor, validate_result
 from app.history import AtCapacity, SessionBusy, Sessions, count, prepare
-from app.prompts import chat_system
+from app.prompts import chat_system, extraction_system
 
 
 class ChatRequest(BaseModel, extra="forbid"):
     session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     message: str = Field(pattern=r"\S")
+
+
+class ExtractionRequest(BaseModel, extra="forbid"):
+    description: str = Field(pattern=r"\S")
 
 
 Turn = tuple[str, HumanMessage, list[BaseMessage]]
@@ -75,5 +80,16 @@ def create_app(
             return
         sessions.save(session_id, user, AIMessage(content=answer))
         yield ServerSentEvent(event="done", data={})
+
+    @app.post("/after-sales/extract")
+    async def extract(body: ExtractionRequest) -> AfterSales:
+        messages = [extraction_system(), HumanMessage(content=body.description)]
+        if count(messages) > budget:
+            raise HTTPException(413, "input_too_long")
+        try:
+            extractor = build_extractor(model, settings.structured_output_method)
+            return validate_result(await extractor.ainvoke(messages))
+        except Exception:
+            raise HTTPException(502, "upstream_error") from None
 
     return app
