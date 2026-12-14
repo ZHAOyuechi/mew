@@ -49,6 +49,7 @@ def test_two_turns(client, model):
         r = client.post("/chat/stream", json=body)
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
+        assert "收到。".encode("utf-8") in r.content
         assert events(r.text) == [
             ("token", {"text": "好的"}),
             ("token", {"text": " "}),

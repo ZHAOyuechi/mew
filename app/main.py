@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -61,7 +62,8 @@ def create_app(
                     finish_reasons.add(reason)
                 if text := chunk.text:
                     parts.append(text)
-                    yield ServerSentEvent(event="token", data={"text": text})
+                    data = json.dumps({"text": text}, ensure_ascii=False)
+                    yield ServerSentEvent(event="token", raw_data=data)
         except Exception:
             # Never expose upstream details. Cancellation still propagates.
             yield ServerSentEvent(event="error", data={"code": "upstream_error"})
