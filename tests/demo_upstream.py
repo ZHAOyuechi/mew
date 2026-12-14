@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from app.config import Settings
 from app.main import create_app
+from tests.test_conversations import MemoryRepo
 from evals.run import examples
 
 upstream = FastAPI()
@@ -22,8 +23,9 @@ def offline():
         structured_output_method="json_mode",
         input_token_budget=4096,
         chat_thinking=None,
+        session_secret="offline-only-secret-for-local-demo",
     )
-    return create_app(settings)
+    return create_app(settings, repo=MemoryRepo())
 
 
 def reply(messages):
@@ -39,7 +41,7 @@ def reply(messages):
 
 @upstream.post("/v1/chat/completions")
 async def complete(body: dict):
-    if body["model"] != "demo" or "tools" in body or "functions" in body:
+    if body["model"] != "demo" or "functions" in body or ("tools" in body and not body["stream"]):
         raise HTTPException(400)
     messages = body["messages"]
     base = {"id": "demo", "model": "demo", "created": 1}

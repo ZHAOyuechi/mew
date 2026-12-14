@@ -1,0 +1,10 @@
+[
+  {"id":"direct","messages":["你好，小喵！"],"tool":null,"required":[],"forbidden":[]},
+  {"id":"logistics","messages":["订单 1001 的物流到哪了"],"tool":"query_logistics","status":"success","required":["转运中心","演示"],"forbidden":[]},
+  {"id":"returns","messages":["退货政策是什么"],"tool":"query_faq","status":"success","required":["7天"],"forbidden":[]},
+  {"id":"postage-miss","messages":["邮费是多少"],"tool":"query_faq","status":"empty","required":[],"forbidden":["8元","99元","免费"]},
+  {"id":"shipping-match","messages":["运费是多少"],"tool":"query_faq","status":"success","required":["8","99"],"forbidden":[]},
+  {"id":"order","messages":["查询订单 1001 的状态和金额"],"tool":"query_order","status":"success","required":["演示"],"forbidden":[]},
+  {"id":"product","messages":["请查一下保温杯的价格和库存"],"tool":"query_product","status":"success","required":["演示"],"forbidden":[]},
+  {"id":"ticket","messages":["演示测试，杯盖破损，请帮我建一个售后工单"],"tool":"create_ticket","status":"success","required":["T"],"forbidden":["已处理完毕"]}
+]

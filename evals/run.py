@@ -4,7 +4,6 @@ import json
 import os
 import re
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 
@@ -23,15 +22,26 @@ def forbidden_phrase(text, phrase):
     return False
 
 
-def read_reply(stream):
+def read_reply(stream, session=None, trace=None):
+    if trace is None:
+        trace = []
     parts = []
     done = False
     for frame in stream.replace("\r\n", "\n").strip().split("\n\n"):
         fields = dict(line.split(": ", 1) for line in frame.splitlines() if not line.startswith(":"))
         if not fields:
             continue
-        if done or fields["event"] not in ("token", "done"):
+        if done or fields["event"] not in ("session", "tool", "token", "done"):
             raise ValueError("Unexpected event")
+        if fields["event"] == "session":
+            if session is None or session or parts:
+                raise ValueError("Unexpected session")
+            session["session_id"] = json.loads(fields["data"])["session_id"]
+            continue
+        if fields["event"] == "tool":
+            data = json.loads(fields["data"])
+            trace.append((data["name"], data["status"]))
+            continue
         done = fields["event"] == "done"
         if not done:
             parts.append(json.loads(fields["data"])["text"])
@@ -41,10 +51,18 @@ def read_reply(stream):
 
 
 def check_chat(client, sample):
-    session_id = uuid4().hex
+    session = {}
     for message in sample["messages"]:
-        body = {"session_id": session_id, "message": message}
-        reply = read_reply(client.post("/chat/stream", json=body).raise_for_status().text)
+        trace = []
+        body = {**session, "message": message}
+        stream = client.post("/chat/stream", json=body).raise_for_status().text
+        reply = read_reply(stream, session, trace)
+        if not session:
+            raise ValueError("No session")
+    if "tool" in sample:
+        expected = [(sample["tool"], s) for s in ("running", sample["status"])] if sample["tool"] else []
+        if trace != expected:
+            return ["tool_trace"]
     missing = [fact for fact in sample["required"] if fact not in reply]
     forbidden = [phrase for phrase in sample["forbidden"] if forbidden_phrase(reply, phrase)]
     return missing + forbidden
@@ -62,7 +80,8 @@ def check_extraction(client, sample):
 
 def run(client):
     passed = total = 0
-    for name, check in [("chat.json", check_chat), ("after_sales.json", check_extraction)]:
+    for name, check in [("chat.json", check_chat), ("after_sales.json", check_extraction),
+                        ("tools.json", check_chat)]:
         for sample in examples(name):
             total += 1
             try:

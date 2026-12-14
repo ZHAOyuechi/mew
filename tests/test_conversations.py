@@ -26,6 +26,9 @@ class MemoryRepo:
     async def messages(self, cid):
         return list(self.logs[cid])
 
+    async def close(self):
+        pass
+
     async def append(self, cid, role, content, **fields):
         self.logs[cid].append(Message(conversation_id=cid, role=role, content=content, **fields))
 

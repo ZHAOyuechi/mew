@@ -4,6 +4,7 @@ from langchain_core.messages import AIMessageChunk
 
 from app.config import Settings
 from app.main import create_app
+from tests.test_conversations import MemoryRepo
 
 
 class ChatModel:
@@ -11,6 +12,10 @@ class ChatModel:
         self.calls = []
         self.chunks = ["好的", " ", "收到。\n"]
         self.finish_reason = "stop"
+
+    def bind_tools(self, tools):
+        self.tools = tools
+        return self
 
     async def astream(self, messages):
         self.calls.append(messages)
@@ -34,6 +39,7 @@ def settings():
         input_token_budget=4096,
         structured_output_method="json_mode",
         chat_thinking=None,
+        session_secret="test" * 10,
     )
 
 
@@ -43,8 +49,13 @@ def model():
 
 
 @pytest.fixture
-def app(settings, model):
-    return create_app(settings, model)
+def repo():
+    return MemoryRepo()
+
+
+@pytest.fixture
+def app(settings, model, repo):
+    return create_app(settings, model, repo)
 
 
 @pytest.fixture

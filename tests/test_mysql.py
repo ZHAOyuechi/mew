@@ -62,3 +62,24 @@ async def with_repo(check):
         await check(repo)
     finally:
         await repo.close()
+
+
+def test_http_restart_with_tool(settings, model):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from tests.test_chat import events
+    from tests.test_tool_chat import install_calls, request_chunk
+
+    original = model.astream
+    install_calls(model, [request_chunk("query_faq", '{"keyword":"退货"}')])
+    with TestClient(create_app(settings, model, Repository(mysql_settings()))) as client:
+        frames = events(client.post("/chat/stream", json={"message": "退货政策"}).text)
+        assert frames[2][1]["status"] == "success" and frames[-1][0] == "done"
+        session = frames[0][1]
+    model.astream = original
+    with TestClient(create_app(settings, model, Repository(mysql_settings()))) as client:
+        display = client.post("/chat/history", json=session).json()
+        assert display["turns"][0]["tool"]["name"] == "query_faq"
+        frames = events(client.post("/chat/stream", json={**session, "message": "继续"}).text)
+        assert frames[-1][0] == "done"
+        assert [m.type for m in model.calls[-1]] == ["system", "human", "ai", "tool", "ai", "human"]

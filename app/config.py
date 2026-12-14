@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     structured_output_method: Literal["json_mode", "json_schema"] = "json_mode"
     input_token_budget: PositiveInt = 4096
     chat_thinking: Literal["enabled", "disabled"] | None = None
+    session_secret: SecretStr | None = None
 
     @field_validator("openai_api_key")
     @classmethod

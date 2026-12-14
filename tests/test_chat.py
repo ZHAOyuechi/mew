@@ -16,13 +16,12 @@ def events(text):
 @pytest.mark.parametrize(
     "body",
     [
-        {"message": "你好"},
+        {},
         {"session_id": "a"},
         {"session_id": "a", "message": "\n \t"},
         {"session_id": "a", "message": "你好", "extra": True},
         {"session_id": "", "message": "你好"},
-        {"session_id": "a.b", "message": "你好"},
-        {"session_id": "a" * 65, "message": "你好"},
+        {"session_id": "a" * 256, "message": "你好"},
     ],
 )
 def test_invalid_chat(client, model, body):
@@ -44,13 +43,20 @@ def test_invalid_request_does_not_echo_input(client):
 
 
 def test_two_turns(client, model):
+    body = {}
     for message in ("蓝色保温杯 A00123", "订单号是多少？"):
-        body = {"session_id": "demo-01", "message": message}
+        body["message"] = message
         r = client.post("/chat/stream", json=body)
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
         assert "收到。".encode("utf-8") in r.content
-        assert events(r.text) == [
+        frames = events(r.text)
+        if "session_id" not in body:
+            event, session = frames.pop(0)
+            assert event == "session" and session["session_id"]
+            assert "httponly" in r.headers["set-cookie"].lower()
+            body.update(session)
+        assert frames == [
             ("token", {"text": "好的"}),
             ("token", {"text": " "}),
             ("token", {"text": "收到。\n"}),
@@ -106,8 +112,9 @@ def test_first_segment_before_completion(app, client, model, cancel):
 
         original = model.astream
         model.astream = gated
-        task = asyncio.create_task(send_chat(app, "demo", sent, disconnect))
+        task = asyncio.create_task(send_chat(app, None, sent, disconnect))
         assert (await sent.get())["status"] == 200
+        session = events((await sent.get())["body"].decode())[0][1]
         first = (await sent.get())["body"].decode()
         assert events(first) == [("token", {"text": "首段"})]
         if cancel:
@@ -117,16 +124,16 @@ def test_first_segment_before_completion(app, client, model, cancel):
         await task
         assert closed.is_set()
         model.astream = original
+        return session
 
-    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
-    r = client.post("/chat/stream", json={"session_id": "demo", "message": "再问"})
+    session = asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+    r = client.post("/chat/stream", json={**session, "message": "再问"})
     assert r.status_code == 200
     expected = [] if cancel else ["你好", "首段尾段"]
     assert [m.content for m in model.calls[-1][1:-1]] == expected
 
 
-@pytest.mark.parametrize("session_id, status", [("s0", 409), ("new", 503)])
-def test_busy_sessions_rejected_before_stream(app, model, session_id, status):
+def test_busy_sessions_rejected_before_stream(app, model):
     async def blocked(messages):
         yield AIMessageChunk(content="首段")
         await asyncio.Event().wait()
@@ -135,20 +142,18 @@ def test_busy_sessions_rejected_before_stream(app, model, session_id, status):
         sent = asyncio.Queue()
         disconnect = asyncio.Event()
         model.astream = blocked
-        tasks = []
+        task = asyncio.create_task(send_chat(app, None, sent, disconnect))
         try:
-            for i in range(100):
-                request = send_chat(app, f"s{i}", sent, disconnect)
-                tasks.append(asyncio.create_task(request))
-                assert (await sent.get())["status"] == 200
-                assert (await sent.get())["body"]
-            await send_chat(app, session_id, sent, disconnect)
-            assert (await sent.get())["status"] == status
+            assert (await sent.get())["status"] == 200
+            sid = events((await sent.get())["body"].decode())[0][1]["session_id"]
+            assert (await sent.get())["body"]
+            await send_chat(app, sid, sent, disconnect)
+            assert (await sent.get())["status"] == 409
         finally:
             disconnect.set()
-            await asyncio.gather(*tasks)
+            await task
 
-    asyncio.run(asyncio.wait_for(exercise(), timeout=10))
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
 
 
 @pytest.mark.parametrize(
@@ -166,7 +171,7 @@ def test_busy_sessions_rejected_before_stream(app, model, session_id, status):
 def test_failed_turn_is_redacted_and_not_saved(client, model, chunks, reason):
     model.chunks = chunks
     model.finish_reason = reason
-    body = {"session_id": "abc", "message": "private"}
+    body = {"message": "private"}
     r = client.post("/chat/stream", json=body)
     assert r.status_code == 200
     assert events(r.text)[-1] == ("error", {"code": "upstream_error"})
@@ -177,6 +182,7 @@ def test_failed_turn_is_redacted_and_not_saved(client, model, chunks, reason):
 
     model.chunks = ["OK"]
     model.finish_reason = "stop"
+    body.update(events(r.text)[0][1])
     retry = client.post("/chat/stream", json=body)
     assert events(retry.text)[-1] == ("done", {})
     assert [m.type for m in model.calls[-1]] == ["system", "human"]

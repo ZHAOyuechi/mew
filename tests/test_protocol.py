@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import HumanMessage
 from langchain_openai import ChatOpenAI
 
+from tests.test_conversations import MemoryRepo
 from app.history import count
 from app.main import create_app
 from app.prompts import extraction_system
@@ -46,7 +47,7 @@ def connected(settings, content, *, finish="stop"):
         use_responses_api=False,
         http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
-    with TestClient(create_app(settings, model)) as client:
+    with TestClient(create_app(settings, model, MemoryRepo())) as client:
         yield client, requests
 
 
@@ -54,8 +55,10 @@ def connected(settings, content, *, finish="stop"):
 def test_modes_and_isolation(settings, method):
     settings.structured_output_method = method
     with connected(settings, json.dumps(EXCHANGE)) as (client, requests):
-        chat = {"session_id": "demo", "message": "你好"}
-        assert "event: done" in client.post("/chat/stream", json=chat).text
+        chat = {"message": "你好"}
+        first = client.post("/chat/stream", json=chat).text
+        assert "event: done" in first
+        chat.update(json.loads(first.split("data: ", 1)[1].splitlines()[0]))
         response = client.post(PATH, json=BODY)
         assert response.status_code == 200
         assert response.json() == EXCHANGE
@@ -65,7 +68,11 @@ def test_modes_and_isolation(settings, method):
     for path, body in requests:
         assert path == "/v1/chat/completions"
         assert body["model"] == "demo"
-        assert "tools" not in body and "functions" not in body
+        assert "functions" not in body
+        if body["stream"]:
+            assert len(body["tools"]) == 5
+        else:
+            assert "tools" not in body
     assert [body["stream"] for _, body in requests] == [True, False, True]
     outbound = requests[1][1]
     fmt = outbound["response_format"]
@@ -132,8 +139,11 @@ def test_evaluation_reports_wrong_answers(capsys):
     def wrong_answers(request):
         if request.url.path == PATH:
             return httpx.Response(200, json=MISSING)
-        text = next(replies)
-        return httpx.Response(200, text=(
+        text = next(replies, "没有工具轨迹")
+        first = "" if "session_id" in json.loads(request.content) else (
+            'event: session\ndata: {"session_id":"signed"}\n\n'
+        )
+        return httpx.Response(200, text=first + (
             f'event: token\ndata: {json.dumps({"text": text})}\n\n'
             'event: done\ndata: {}\n\n'
         ))
@@ -144,6 +154,7 @@ def test_evaluation_reports_wrong_answers(capsys):
     for name in ["recall", "refund", "verification-code", "exchange"]:
         assert f"FAIL {name}" in output
     assert "PASS missing" in output
+    assert "FAIL postage-miss tool_trace" in output
     assert "order_id" in output and "request_type" in output and "expected_solution" in output
 
 
@@ -173,3 +184,26 @@ def test_evaluation_requires_done(end):
     partial = 'event: token\ndata: {"text":"正确答案"}\n\n'
     with pytest.raises(ValueError):
         read_reply(partial + end)
+
+
+def test_evaluation_tracks_session_and_trace():
+    from evals.run import check_chat
+
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content))
+        first = 'event: session\ndata: {"session_id":"signed"}\n\n' if len(calls) == 1 else ""
+        return httpx.Response(200, text=first + (
+            'event: tool\ndata: {"name":"query_faq","status":"running"}\n\n'
+            'event: tool\ndata: {"name":"query_faq","status":"empty"}\n\n'
+            'event: token\ndata: {"text":"未查到"}\n\nevent: done\ndata: {}\n\n'
+        ))
+
+    sample = dict(messages=["邮费", "邮费是多少"], required=["未查到"], forbidden=[],
+                  tool="query_faq", status="empty")
+    with httpx.Client(base_url="http://demo", transport=httpx.MockTransport(respond)) as client:
+        assert check_chat(client, sample) == []
+        assert calls == [{"message": "邮费"}, {"message": "邮费是多少", "session_id": "signed"}]
+        calls.clear()
+        assert check_chat(client, {**sample, "status": "success"}) == ["tool_trace"]
