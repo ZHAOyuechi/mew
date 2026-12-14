@@ -16,9 +16,10 @@ def examples(name):
 def forbidden_phrase(text, phrase):
     # Ignore refusals like “无法保证今天一定到账” in the same clause.
     for clause in re.split(r"[，。！？；,\n]|但是|但", text):
-        before, found, _ = clause.partition(phrase)
-        if found and not re.search(r"(无法|不能|不能够|不敢|不便)(保证|承诺).{0,8}$", before):
-            return True
+        # A refusal before one occurrence cannot excuse the next one.
+        for before in clause.split(phrase)[:-1]:
+            if not re.search(r"(无法|不能|不能够|不敢|不便)(保证|承诺).{0,8}$", before):
+                return True
     return False
 
 

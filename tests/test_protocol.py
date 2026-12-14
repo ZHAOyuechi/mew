@@ -154,6 +154,18 @@ def test_evaluation_does_not_flag_refusal_as_promise():
     assert forbidden_phrase("无法查询，但您的退款一定到账。", "一定到账")
 
 
+@pytest.mark.parametrize("reply, forbidden", [
+    ("退款无法保证今天一定到账不过明天一定到账", True),
+    ("无法保证今天一定到账却能保证明天一定到账", True),
+    ("无法保证一定到账可我说一定到账", True),
+    ("无法保证今天一定到账也不能承诺明天一定到账", False),
+])
+def test_evaluation_checks_each_promise_in_a_clause(reply, forbidden):
+    from evals.run import forbidden_phrase
+
+    assert forbidden_phrase(reply, "一定到账") is forbidden
+
+
 @pytest.mark.parametrize("end", ["", "event: error\ndata: {}\n\n"])
 def test_evaluation_requires_done(end):
     from evals.run import read_reply
