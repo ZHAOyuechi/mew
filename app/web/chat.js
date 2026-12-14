@@ -25,7 +25,7 @@ function icon(name) {
 }
 
 const questions = [
-  ["下单后还能修改地址吗？", "物流一直没更新怎么办？", "如何申请退换货？", "退款一般多久到账？"],
+  ["订单 1001 的状态如何", "订单 1001 的物流到哪了", "退货政策是什么", "邮费是多少"],
   ["收到的商品有破损怎么办？", "包裹显示签收但没收到？", "退货运费由谁承担？", "怎么查看退款进度？"],
   ["订单少发了商品怎么办？", "如何查询快递单号？", "换货需要保留包装吗？", "优惠券退款后能退回吗？"],
 ];
@@ -46,24 +46,36 @@ $("#shuffle").onclick = () => {
 showQuestions();
 
 function newChat() {
-  return { id: crypto.randomUUID(), log: element("div", "log"), draft: "", title: "" };
+  return { log: element("div", "log"), draft: "", title: "", closed: false };
 }
 let chat = newChat();
 let active = null;
+let restoring = false;
+const storageKey = "mew.current";
+
+function remember() {
+  try {
+    if (chat.id) sessionStorage.setItem(storageKey, chat.id);
+    else sessionStorage.removeItem(storageKey);
+  } catch { /* A restricted browser can still chat until refresh. */ }
+}
 
 function updateComposer() {
   input.style.height = "";
   input.style.height = Math.max(38, input.scrollHeight) + "px";
-  send.disabled = !active && !input.value.trim();
+  input.disabled = $("#emoji").disabled = restoring || chat.closed;
+  input.placeholder = restoring ? "正在恢复对话…" : chat.closed ? "请新建对话继续咨询" : "输入你想咨询的问题…";
+  send.disabled = input.disabled || (!active && !input.value.trim());
   send.classList.toggle("busy", !!active);
   send.querySelector("span").textContent = active ? (active.done ? "显示全部" : "停止") : "发送";
-  $("#history").disabled = $("#new").disabled = !!active;
+  $("#history").disabled = $("#new").disabled = !!active || restoring;
   $("#thread").setAttribute("aria-busy", String(!!active));
 }
 
 function switchChat(next) {
   chat.draft = input.value;
   chat = next;
+  remember();
   thread.replaceChildren(chat.log);
   $("#welcome").hidden = !!chat.title;
   thread.hidden = !chat.title;
@@ -124,7 +136,7 @@ function now() {
   return new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 }
 
-function appendMessage(role, text) {
+function appendMessage(role, text, restored = false) {
   const line = element("article", "line " + role);
   const message = element("div", "message");
   const meta = element("div", "meta");
@@ -132,7 +144,7 @@ function appendMessage(role, text) {
     line.append(element("div", "avatar"));
     meta.append("小喵");
   }
-  meta.append(element("time", "", now()));
+  if (!restored) meta.append(element("time", "", now()));
   const bubble = element("div", "bubble", text);
   message.append(meta, bubble);
   line.append(message);
@@ -140,8 +152,74 @@ function appendMessage(role, text) {
   return bubble;
 }
 
+const toolLabels = {
+  query_order: ["box", "订单"], query_product: ["box", "商品"],
+  query_logistics: ["truck", "物流"], query_faq: ["stars", "常见问题"],
+  create_ticket: ["return", "人工工单"],
+};
+
+function showTool(bubble, { name, status }) {
+  const [symbol, label] = toolLabels[name] || ["stars", "工具"];
+  const states = { running: "执行中", success: name === "create_ticket" ? "已登记" : "已查到",
+                   empty: "未查到", error: "执行失败", stopped: "已中断" };
+  let badge = bubble.querySelector(".trace");
+  if (!badge) {
+    badge = element("div", "trace");
+    badge.setAttribute("role", "status");
+    bubble.prepend(badge);
+  }
+  badge.dataset.state = status;
+  badge.replaceChildren(icon(symbol), element("span", "", label),
+    element("code", "", name), element("span", "result", states[status]));
+}
+
+function answerText(target, text) {
+  const parts = text.split(/\*\*(.+?)\*\*/g);
+  target.replaceChildren(...parts.map((part, i) => i % 2 ? element("strong", "", part) : part));
+}
+
+async function restore() {
+  let id;
+  try { id = sessionStorage.getItem(storageKey); } catch { return; }
+  if (!id) return;
+  restoring = true;
+  updateComposer();
+  $("#welcome").hidden = true;
+  thread.hidden = false;
+  thread.replaceChildren(chat.log);
+  chat.id = id;
+  try {
+    const response = await fetch("/chat/history", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: id }),
+    });
+    if (!response.ok) throw new Error(errors[response.status]);
+    const { turns, closed } = await response.json();
+    chat.closed = closed;
+    chat.title = turns[0]?.question || "上次对话";
+    chat.time = "已恢复";
+    conversations.push(chat);
+    for (const turn of turns) {
+      appendMessage("user", turn.question, true);
+      const bubble = appendMessage("assistant", "", true);
+      answerText(bubble, turn.answer);
+      if (turn.tool) showTool(bubble, turn.tool);
+    }
+    if (closed || !turns.length) chat.log.append(element("p", "notice",
+      closed ? "对话已结束，可以新建对话。" : "上次回复未完成，可以继续提问。"));
+  } catch (error) {
+    chat.closed = true;
+    chat.title = "无法恢复对话";
+    chat.log.append(element("p", "notice", "暂时无法恢复这段对话，请刷新重试或新建对话。"));
+  } finally {
+    restoring = false;
+    updateComposer();
+    viewport.scrollTop = viewport.scrollHeight;
+  }
+}
+
 // One network read may contain part of an event, or many events.
-async function* tokens(response) {
+async function* streamEvents(response) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   try {
@@ -156,9 +234,9 @@ async function* tokens(response) {
         const event = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
         if (event === "done") return;
         if (event === "error") throw new Error("小喵暂时无法回复，请稍后重试。");
-        if (event !== "token") continue; // Ignore SSE heartbeats.
+        if (!["token", "tool", "session"].includes(event)) continue;
         const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5));
-        yield JSON.parse(data.join("\n")).text;
+        yield [event, JSON.parse(data.join("\n"))];
       }
     }
   } finally {
@@ -167,14 +245,15 @@ async function* tokens(response) {
 }
 
 const errors = {
+  403: "此对话的凭据已失效，请新建对话。",
   409: "上一条回复还未结束，请稍后重试。",
   413: "消息太长了，请分成几次发送。",
   422: "请检查消息内容后再试。",
-  503: "当前咨询人数较多，请稍后重试。",
+  503: "暂时无法连接会话服务，请稍后重试。",
 };
 
 // Keep reading the stream while revealing buffered graphemes at a readable pace.
-function typewriter(bubble) {
+function typewriter(bubble, answer) {
   let queue = [];
   let timer;
   let text = "";
@@ -189,7 +268,7 @@ function typewriter(bubble) {
       const n = flush || reducedMotion || document.hidden ? queue.length : Math.ceil(queue.length / 150);
       text += queue.splice(0, n).join("");
       bubble.className = "bubble typing";
-      bubble.textContent = text;
+      answer.textContent = text;
       if (follow) viewport.scrollTop = viewport.scrollHeight;
     }
     if (queue.length) timer = setTimeout(draw, 32);
@@ -213,7 +292,7 @@ function typewriter(bubble) {
 }
 
 async function ask(question) {
-  if (active || !question) return;
+  if (active || restoring || chat.closed || !question) return;
   setPicker(false);
   if (!chat.title) {
     chat.title = question;
@@ -229,7 +308,10 @@ async function ask(question) {
   appendMessage("user", question);
   const bubble = appendMessage("assistant", "");
   bubble.classList.add("waiting");
-  const writer = typewriter(bubble);
+  const answer = element("span", "answer");
+  bubble.append(answer);
+  const writer = typewriter(bubble, answer);
+  let trace;
   const controller = new AbortController();
   active = { controller, writer, done: false };
   input.value = "";
@@ -244,16 +326,30 @@ async function ask(question) {
       body: JSON.stringify({ session_id: chat.id, message: question }),
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(errors[response.status] || "客服暂时不可用，请稍后重试。");
-    for await (const chunk of tokens(response)) writer.push(chunk);
+    if (!response.ok) {
+      const detail = (await response.json()).detail;
+      chat.closed = response.status === 403 || detail === "session_closed";
+      if (detail === "session_closed") throw new Error("对话已结束，请新建对话。");
+      throw new Error(errors[response.status] || "客服暂时不可用，请稍后重试。");
+    }
+    for await (const [event, data] of streamEvents(response)) {
+      if (event === "session") {
+        chat.id = data.session_id;
+        remember();
+      } else if (event === "tool") {
+        trace = data;
+        showTool(bubble, trace);
+        viewport.scrollTop = viewport.scrollHeight;
+      } else writer.push(data.text);
+    }
     active.done = true;
     updateComposer();
     const text = await writer.end();
     // Support emphasis without inserting model-provided HTML.
-    const parts = text.split(/\*\*(.+?)\*\*/g);
-    bubble.replaceChildren(...parts.map((part, i) => i % 2 ? element("strong", "", part) : part));
+    answerText(answer, text);
   } catch (error) {
     writer.flush();
+    if (trace?.status === "running") showTool(bubble, { ...trace, status: "stopped" });
     const stopped = controller.signal.aborted;
     const message = stopped ? "已停止生成" :
       error instanceof TypeError || error instanceof SyntaxError ? "连接异常，请稍后重试。" : error.message;
@@ -264,7 +360,8 @@ async function ask(question) {
       retry.remove();
       ask(question);
     };
-    notice.append(retry);
+    if (trace?.name === "create_ticket") notice.append(" 请先核实工单状态，避免重复提交。");
+    else if (!chat.closed) notice.append(retry);
     bubble.after(notice);
     bubble.hidden = !bubble.textContent;
     viewport.scrollTop = viewport.scrollHeight;
@@ -282,3 +379,4 @@ composer.onsubmit = event => {
   else active.controller.abort();
 };
 updateComposer();
+restore();

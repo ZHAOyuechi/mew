@@ -229,6 +229,19 @@ small { display: block; margin-top: 13px; text-align: center; color: #898ba1; fo
   border-radius: 18px 4px 18px 18px;
 }
 .waiting::after { content: "•••"; letter-spacing: 3px; color: var(--purple); animation: wait 1s infinite alternate; }
+.trace {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  width: fit-content; max-width: 100%; margin: 0 0 7px; padding: 4px 9px;
+  border-radius: 9px; background: #f4f1ff; color: #6444cd;
+  font-size: 12px; line-height: 1.5; font-weight: 550;
+}
+.trace svg { width: 15px; height: 15px; }
+.trace code { font: 12px ui-monospace, Consolas, monospace; color: #665c90; overflow-wrap: anywhere; }
+.trace .result { padding-left: 7px; border-left: 1px solid #dcd5f4; }
+.trace[data-state="success"] .result { color: #097465; }
+.trace[data-state="empty"] .result { color: #936018; }
+.trace[data-state="error"] .result, .trace[data-state="stopped"] .result { color: #aa3a45; }
+.trace[data-state="running"] .result { animation: wait .8s infinite alternate; }
 .typing::after { content: ""; display: inline-block; width: 2px; height: 1em; background: var(--purple); vertical-align: -.1em; margin-left: 3px; }
 @keyframes wait { to { opacity: .3; } }
 .notice { color: #975645; font-size: 13px; margin: 8px 0; }
